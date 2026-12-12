@@ -23,8 +23,8 @@ def main(page:ft.Page):
     page.theme=ft.Theme(color_scheme_seed=green)
     page.padding=0
     page.bgcolor=paper
-    page.window.width=1240
-    page.window.height=800
+    page.window.width=1120
+    page.window.height=680
     cart={}
     customer=[1]
     def note(s):
@@ -38,16 +38,26 @@ def main(page:ft.Page):
                 note(msg)
         return call
     def btn(t,fn,secondary=False):
-        return ft.ElevatedButton(t,on_click=action(fn),bgcolor='#E1F2EA' if secondary else green,
+        return ft.ElevatedButton(t,height=44,on_click=action(fn),bgcolor='#E1F2EA' if secondary else green,
             color=dark if secondary else 'white',style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=7)))
-    def row(*items):return ft.Row(list(items),wrap=True)
+    def row(*items):return ft.Row(list(items),wrap=True,run_spacing=10)
     def grid(labels,rows,actions=None):
         if not rows:return ft.Text('No hay registros para mostrar.',color='#607570')
-        cols=labels.split('|')+(['Acciones'] if actions else [])
+        cols=labels.split('|')
+        if actions:
+            # Keep actions in the normal layout, outside fixed-height table cells.
+            def record(values):
+                fields=[ft.Column([ft.Text(label,size=12,color=green),
+                                   ft.Text(str(value if value is not None else '—'),weight='w500')],
+                                  spacing=3,width=155 if label in ('Nombre','Producto','Cliente','Último acceso','Fecha') else 88)
+                        for label,value in zip(cols,values)]
+                buttons=ft.Row(actions(values),spacing=10,wrap=True,run_spacing=8)
+                return ft.Container(ft.Column([ft.Row(fields,wrap=True,spacing=12,run_spacing=8),buttons],
+                                              spacing=10),padding=14,bgcolor=paper,border_radius=9)
+            return ft.Column([record(r) for r in rows],spacing=10)
         table=ft.DataTable(columns=[ft.DataColumn(ft.Text(v,weight='bold',color=dark)) for v in cols],
             heading_row_color='#DEF1E8',column_spacing=23,horizontal_margin=12,
-            rows=[ft.DataRow(cells=[ft.DataCell(ft.Text(str(v if v!=None else '—'))) for v in r]+
-                ([ft.DataCell(row(*actions(r)))] if actions else [])) for r in rows])
+            rows=[ft.DataRow(cells=[ft.DataCell(ft.Text(str(v if v!=None else '—'))) for v in r]) for r in rows])
         return ft.Row([table],scroll='auto')
     def login():
         d.uid=None
@@ -78,11 +88,11 @@ def main(page:ft.Page):
         nav=ft.Column([ft.Text(' SGV',size=30,color='white',weight='bold'),ft.Divider(color='#31564D')]+[
             ft.Container(ft.Text(t,color='white'),bgcolor='#2E5D51' if t==name else None,
                 on_click=action(fn),padding=11,border_radius=6) for t,fn in menu if t in allowed]+[
-            ft.Divider(color='#31564D'),ft.Text(d.rol,color='#ACE4CF'),btn('Cerrar sesión',login)],scroll='auto',spacing=5)
+            ft.Divider(color='#31564D'),ft.Text(d.rol,color='#ACE4CF'),btn('Cerrar sesión',login),ft.Container(height=24)],scroll='auto',spacing=5)
         page.clean()
         page.add(ft.Row([ft.Container(nav,width=196,bgcolor=dark,padding=16),
             ft.Container(ft.Column([ft.Text('SGV    /    '+('Oracle' if d.oracle else 'SQLite local'),color=green),
-            title(name),*body],scroll='auto',spacing=18),padding=25,expand=True)],expand=True,vertical_alignment='stretch'))
+            title(name),*body,ft.Container(height=36)],scroll='auto',spacing=18),padding=25,expand=True)],expand=True,vertical_alignment='stretch'))
     def home():
         low=d.rows('select codigo,nombre,stock,minimo from productos where activo=1 and stock<=minimo')
         count,total=d.first("select count(*),sum(total) from ventas where estado='Pagada' and substr(fecha,1,10)=:1",ahora()[:10])
@@ -166,17 +176,39 @@ def main(page:ft.Page):
             customer[0]=int(client.value)
             pos(search.value)
         search.on_submit=action(refresh)
-        def change(k,q):
-            new=cart.get(k,0)+q
-            validar(new<=data[k][4],'Stock insuficiente')
-            if new:cart[k]=new
-            else:cart.pop(k,None)
-            refresh()
         for k in list(cart):
             if k not in data:cart.pop(k)
-        lines=[(k,data[k][2],q,money(data[k][3]),money(q*data[k][3])) for k,q in cart.items()]
-        sub=sum(data[k][3]*q for k,q in cart.items())
+        def subtotal():
+            return sum(data[k][3]*q for k,q in cart.items())
+        heading=title('Carrito · '+money(subtotal()))
+        quantities={}
+        def change(k,q):
+            new=cart.get(k,0)+q
+            validar(0<=new<=data[k][4],'Stock insuficiente')
+            if not new:
+                cart.pop(k,None)
+                refresh()
+                return
+            cart[k]=new
+            if k not in quantities:
+                refresh()
+                return
+            count,amount=quantities[k]
+            count.value=str(new)
+            amount.value=money(new*data[k][3])
+            heading.value='Carrito · '+money(subtotal())
+            page.update()
+        def cart_line(k):
+            count=ft.Text(str(cart[k]),size=18,width=48,text_align='center')
+            amount=title(money(cart[k]*data[k][3]))
+            quantities[k]=(count,amount)
+            controls=ft.Row([btn('−',lambda:change(k,-1),True),count,btn('+',lambda:change(k,1))],
+                            tight=True,spacing=6)
+            return ft.Container(ft.Column([ft.Text(data[k][2]+' · '+money(data[k][3])+' por unidad'),
+                                          row(controls,amount)]),bgcolor=paper,padding=12,border_radius=8)
+        lines=[cart_line(k) for k in cart] or [ft.Text('Agrega un producto para comenzar.')]
         def checkout():
+            sub=subtotal()
             validar(cart,'Carrito vacío')
             customer[0]=int(client.value)
             iva=field('Impuesto (%)','0')
@@ -198,8 +230,7 @@ def main(page:ft.Page):
             screen('Cobro',card(total,iva,ft.Text('Elige un medio o distribuye el pago mixto en los tres campos.'),
                 row(*[btn(c.label,lambda i=i:auto(i),True) for i,c in enumerate(amounts)]),*amounts,
                 row(btn('Confirmar venta',pay),btn('Volver',pos,True))))
-        screen('Punto de venta',card(client,title('Carrito · '+money(sub)),
-            grid('ID|Producto|Cant.|Precio|Subtotal',lines,lambda r:[btn('−',lambda:change(r[0],-1),True),btn('+',lambda:change(r[0],1))]),
+        screen('Punto de venta',card(client,heading,*lines,
             btn('Cobrar',checkout)),card(row(search,btn('Buscar',refresh)),
             grid('ID|Código|Producto|Precio|Stock',[p for p in products if query.lower() in (p[1]+' '+p[2]).lower()],
             lambda r:[btn('Agregar',lambda:change(r[0],1))])))
